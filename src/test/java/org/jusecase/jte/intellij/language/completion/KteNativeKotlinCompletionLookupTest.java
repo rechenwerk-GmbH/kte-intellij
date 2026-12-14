@@ -9,6 +9,26 @@ import java.util.Arrays;
 import java.util.Set;
 
 public class KteNativeKotlinCompletionLookupTest extends KtePluginFixtureSupport {
+    public void testExplicitImportDoesNotHideNativeMemberOrItsType() {
+        myFixture.addFileToProject("src/com/example/Application.kt", """
+                package com.example
+                fun main() { }
+                class Page(val main: String, val mainHeading: String)
+                """);
+        myFixture.configureByText("page.kte", """
+                @import com.example.main
+                @param page: com.example.Page
+                ${page.mai<caret>}
+                """);
+
+        LookupElement[] elements = myFixture.completeBasic();
+        assertNotNull(elements);
+        assertContainsLookup(lookupStrings(elements), "mainHeading");
+        LookupElementPresentation presentation = new LookupElementPresentation();
+        lookupElement(elements, "main").renderElement(presentation);
+        assertEquals("String", presentation.getTypeText());
+    }
+
     public void testCompletesPropertiesForImportedParamTypeInOutputExpression() {
         myFixture.addClass("""
                 package com.example;

@@ -4,22 +4,32 @@
     <vendor url="https://github.com/rechenwerk-GmbH/kte-intellij">rechenwerk GmbH</vendor>
 
     <description><![CDATA[
-Support for Kotlin jte templates (<code>.kte</code>) in IntelliJ IDEA.
+Edit Kotlin jte templates (<code>.kte</code>) in IntelliJ IDEA. KTE analyzes the whole template so you can catch Kotlin errors while editing, including inside loops and content passed to other templates.
 
 <h3>Features</h3>
 <ul>
-    <li><code>.kte</code> file type support.</li>
-    <li>Kotlin K2 completion, resolve, references, and documentation.</li>
-    <li>Highlights unresolved Kotlin references and checks template structure and parameters.</li>
-    <li>Template navigation, formatting, folding, brace matching, and live templates.</li>
+    <li>Complete Kotlin expressions, member calls and template arguments.</li>
+    <li>Navigate to declarations, view Quick Documentation and find usages of template parameters.</li>
+    <li>Spot unresolved references, type mismatches, unsafe nullable access and missing template arguments.</li>
+    <li>Add missing imports for parameter types and remove unused explicit imports.</li>
+    <li>Use semantic highlighting, formatting, folding, brace matching and live templates.</li>
 </ul>
 
 <p>
-Requires IntelliJ IDEA 2026.1 or newer.
+Requires IntelliJ IDEA 2026.1 or newer with the bundled Kotlin plugin.
 </p>
     ]]></description>
 
     <change-notes><![CDATA[
+<h3>0.3.0</h3>
+<ul>
+    <li>Analyzes Kotlin across the whole template and highlights errors at the corresponding <code>.kte</code> source.</li>
+    <li>Fixes false unresolved references for loop variables and lambda parameters inside template content blocks.</li>
+    <li>Attaches documentation and usage navigation to the parameter name in <code>@param</code> declarations. Rename respects shadowed names.</li>
+    <li>Offers <code>Add @import</code> for unresolved parameter types and marks unused explicit imports with a removal action.</li>
+    <li>Improves member and extension completion and prevents a same-named top-level function from replacing a parameter or member.</li>
+    <li>Improves semantic highlighting for Kotlin parameters, local variables and member accesses.</li>
+</ul>
 <h3>0.2.1</h3>
 <ul>
     <li>Restores compatibility with IntelliJ IDEA 2026.3 by removing a Kotlin API call that is unavailable in build 263.</li>
@@ -105,8 +115,6 @@ Requires IntelliJ IDEA 2026.1 or newer.
         <lang.formatter language="KotlinTemplateEngine" implementationClass="org.jusecase.jte.intellij.language.format.KteFormattingModelBuilder"/>
         <codeStyleSettingsProvider implementation="org.jusecase.jte.intellij.language.format.KteCodeStyleSettingsProvider"/>
         <langCodeStyleSettingsProvider implementation="org.jusecase.jte.intellij.language.format.KteLanguageCodeStyleSettingsProvider"/>
-
-        <projectService serviceImplementation="org.jusecase.jte.intellij.language.kotlin.KteKotlinAnalysisContextService"/>
     </extensions>
 
     <extensions defaultExtensionNs="org.jetbrains.kotlin">

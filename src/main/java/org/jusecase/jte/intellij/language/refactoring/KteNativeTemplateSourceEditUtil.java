@@ -56,13 +56,18 @@ public final class KteNativeTemplateSourceEditUtil {
         replace(file, TextRange.create(offset, offset), text);
     }
 
-    public static void deleteLine(@NotNull PsiFile file, @NotNull TextRange range) {
+    static void removeImport(@NotNull PsiFile file, @NotNull TextRange range) {
         Document document = document(file);
         if (document == null || !isValidRange(file, range)) {
             return;
         }
 
-        delete(file, lineRange(document, range));
+        TextRange line = lineRange(document, range);
+        CharSequence text = document.getCharsSequence();
+        boolean standalone = line.contains(range) &&
+                text.subSequence(line.getStartOffset(), range.getStartOffset()).toString().isBlank() &&
+                text.subSequence(range.getEndOffset(), line.getEndOffset()).toString().isBlank();
+        delete(file, standalone ? line : range);
     }
 
     @NotNull
@@ -132,21 +137,10 @@ public final class KteNativeTemplateSourceEditUtil {
         return true;
     }
 
-    public static boolean replaceImport(@NotNull PsiFile file,
-                                        @NotNull TextRange importRange,
-                                        @NotNull String qualifiedName) {
-        if (!isValidRange(file, importRange)) {
-            return false;
-        }
-
-        replace(file, importRange, qualifiedName);
-        optimizeImports(file);
-        return true;
-    }
-
     @Nullable
     private static Document document(@NotNull PsiFile file) {
-        return PsiDocumentManager.getInstance(file.getProject()).getDocument(file);
+        // ModCommand edits a non-physical copy that PsiDocumentManager may not track.
+        return file.getViewProvider().getDocument();
     }
 
     @Nullable

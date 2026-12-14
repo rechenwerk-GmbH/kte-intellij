@@ -21,6 +21,22 @@ public class KteTemplateArgumentCompletionTest extends KtePluginFixtureSupport {
         assertTrue(lookupStrings.contains("tags"));
     }
 
+    public void testInsertsLoopMemberInSecondArgumentWithoutTouchingOtherValues() {
+        addProfileClass();
+        String source = """
+                @import com.example.Profile
+                @param profiles: List<Profile>
+                @for(item in profiles)
+                    @template.card(listOf(1, 2), item.dis<caret>, "a,b")
+                @endfor
+                """;
+        myFixture.configureByText("profile.kte", source);
+
+        chooseCompletion("displayName");
+
+        assertEquals(source.replace("dis<caret>", "displayName"), topLevelFileText());
+    }
+
     public void testCompletesVariablesInTemplateArgument() {
         addProfileJavaClass();
 

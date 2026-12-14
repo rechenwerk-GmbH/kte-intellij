@@ -3,6 +3,7 @@ package org.jusecase.jte.intellij.language.kotlin;
 import com.intellij.codeInsight.daemon.impl.HighlightInfo;
 import com.intellij.lang.annotation.HighlightSeverity;
 import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiDocumentManager;
 import org.jusecase.jte.intellij.language.KtePluginFixtureSupport;
 
@@ -84,6 +85,132 @@ public class KteKotlinDiagnosticAnnotatorTest extends KtePluginFixtureSupport {
         for (String name : List.of("missingCondition", "missingItems", "missingValue", "missingTitle")) {
             assertUnresolvedRange(errors, text, name);
         }
+    }
+
+    public void testExternalKotlinEditRefreshesEditorDiagnostics() {
+        PsiFile kotlinFile = myFixture.addFileToProject("src/com/example/Holder.kt", """
+                package com.example
+                class Holder(val value: String)
+                """);
+        String source = """
+                @import com.example.Holder
+                @param holder: Holder
+                ${holder.value}
+                """;
+        myFixture.configureByText("external.kte", source);
+        assertTrue(unresolved().toString(), unresolved().isEmpty());
+
+        WriteCommandAction.runWriteCommandAction(getProject(), () -> {
+            var document = PsiDocumentManager.getInstance(getProject()).getDocument(kotlinFile);
+            assertNotNull(document);
+            document.setText("package com.example\nclass Holder(val renamed: String)\n");
+            PsiDocumentManager.getInstance(getProject()).commitDocument(document);
+        });
+
+        assertUnresolvedRange(unresolved(), source, "value");
+    }
+
+    public void testLoopBindingsInsideAndOutsideTemplateContent() {
+        addActualJteRuntimeToModule();
+        addTemplateRoot();
+        myFixture.addFileToProject("tests/layout.kte", """
+                @import gg.jte.Content
+                @param title: String
+                @param content: Content
+                """);
+        String source = """
+                @param names: List<String>
+                @template.tests.layout(title = "Names", content = @`
+                    @for(name in names)
+                        <p>${name}</p>
+                    @endfor
+                `)
+                @for(name in names)
+                    <p>${name}</p>
+                @endfor
+                """;
+        myFixture.configureByText("list.kte", source);
+
+        for (String collection : List.of("names", "1..3")) {
+            String loops = source.replace("in names", "in " + collection);
+            String withInvalidUse = loops + "${name}\n";
+            replaceText(withInvalidUse);
+            List<HighlightInfo> errors = unresolved();
+            assertEquals(errors.toString(), 1, errors.size());
+            assertUnresolvedRangeAt(errors, withInvalidUse.lastIndexOf("name"), "name");
+        }
+    }
+
+    public void testLambdaParameterIsVisibleOnlyInItsContentArgument() {
+        addActualJteRuntimeToModule();
+        addTemplateRoot();
+        myFixture.addFileToProject("layout/base.kte", """
+                @param sideNavContent: gg.jte.Content?
+                @param content: gg.jte.Content
+                """);
+        myFixture.addFileToProject("investments/sidenav.kte", "@param programId: Long\n");
+        String source = """
+                @param id: Long?
+                @template.layout.base(
+                    sideNavContent = id?.let { programId -> @`
+                        @template.investments.sidenav(programId = programId)
+                    ` },
+                    content = @`
+                        ${programId}
+                    `
+                )
+                """;
+        var file = myFixture.configureByText("form.kte", source);
+        List<HighlightInfo> errors = unresolved();
+        assertEquals(errors.toString(), 1, errors.size());
+        assertUnresolvedRangeAt(errors, source.lastIndexOf("programId"), "programId");
+
+        var argument = file.findReferenceAt(source.indexOf("programId ="));
+        var value = file.findReferenceAt(source.indexOf("= programId") + 2);
+        assertNotNull(argument);
+        assertNotNull(value);
+        var childParameter = argument.resolve();
+        var lambdaParameter = value.resolve();
+        assertNotNull(childParameter);
+        assertNotNull(lambdaParameter);
+        assertEquals("sidenav.kte", childParameter.getContainingFile().getName());
+        assertSame(file, lambdaParameter.getContainingFile());
+        assertTrue(lambdaParameter.getTextRange().contains(source.indexOf("programId ->")));
+    }
+
+    public void testImportAndParameterDiagnosticsRefreshAfterCommentingAndRestoring() {
+        addProfileClass();
+        String directive = "@import com.example.Profile";
+        String parameter = "@param post: Profile";
+        String source = directive + "\n" + parameter + "\n${post.displayName}\n";
+        myFixture.configureByText("item.kte", source);
+        String missing = source.replace(directive, "<%-- " + directive + " --%>");
+        replaceText(missing);
+        assertUnresolvedRangeAt(unresolved(), missing.indexOf(": Profile") + 2, "Profile");
+
+        replaceText(source.replace(parameter, "<%-- " + parameter + " --%>"));
+        assertTrue(warningDescriptions().contains("Unused KTE import"));
+        replaceText(source);
+        assertTrue(unresolved().isEmpty());
+        assertFalse(warningDescriptions().contains("Unused KTE import"));
+    }
+
+    public void testIncompleteExpressionRecoversWithoutReopening() {
+        addProfileClass();
+        String source = "@param post: com.example.Profile\n${post.displayName}\n";
+        myFixture.configureByText("typing.kte", source);
+        replaceText(source.replace("post.displayName", "post."));
+        var incomplete = new KteKotlinFileAnalysis().collectForEditor(myFixture.getFile());
+        assertFalse(incomplete.analysisUnavailable());
+        for (var diagnostic : incomplete.diagnostics()) {
+            assertFalse(diagnostic.toString(), diagnostic.message().contains("__jte"));
+            assertFalse(diagnostic.toString(), diagnostic.message().contains("jteOutput"));
+        }
+
+        replaceText(source.replace("displayName", "missing"));
+        assertUnresolvedRange(unresolved(), myFixture.getFile().getText(), "missing");
+        replaceText(source);
+        assertEmpty(myFixture.doHighlighting(HighlightSeverity.ERROR));
     }
 
     private List<HighlightInfo> unresolved() {

@@ -10,12 +10,10 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiClass;
-import com.intellij.psi.PsiField;
 import com.intellij.psi.PsiFile;
-import com.intellij.psi.PsiMethod;
-import com.intellij.psi.util.PsiTreeUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.kotlin.psi.KtCallableDeclaration;
 import org.jetbrains.kotlin.psi.KtClassOrObject;
 import org.jetbrains.kotlin.psi.KtDeclaration;
 import org.jetbrains.kotlin.psi.KtNamedFunction;
@@ -25,29 +23,69 @@ import org.jusecase.jte.intellij.language.refactoring.KteNativeTemplateSourceEdi
 import org.jusecase.jte.intellij.language.psi.KtePsiFile;
 import org.jusecase.jte.intellij.language.template.KteKotlinImportResolver;
 import org.jusecase.jte.intellij.language.template.KteKotlinTypeText;
-import org.jusecase.jte.intellij.language.template.KteTemplateSignatureService;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class KteKotlinCompletionSupplement {
-    public void addExpressionCompletions(@NotNull CompletionResultSet result,
-                                         @NotNull PsiFile templateFile,
-                                         int hostOffset) {
-        String prefix = KteCompletionLookupPolicy.completionIdentifierPrefix(templateFile.getText(), hostOffset);
-
-        CompletionResultSet prefixedResult = result.withPrefixMatcher(prefix);
+    @NotNull
+    ExpressionCompletions expressionCompletions(@NotNull PsiFile templateFile, int hostOffset) {
+        String text = templateFile.getText();
+        String prefix = KteCompletionLookupPolicy.completionIdentifierPrefix(text, hostOffset);
         Map<String, CompletionCandidate> candidates = new LinkedHashMap<>();
-        if (receiverAccess(templateFile.getText(), hostOffset) != null) {
-            addSimpleReceiverCandidates(candidates, templateFile, hostOffset);
-            addImportedVisibleNameCandidates(candidates, templateFile);
-        } else if (!prefix.isBlank()) {
-            candidates.putAll(importCandidates(templateFile, prefix, true));
+        ReceiverAccess access = receiverAccess(text, hostOffset);
+        if (access != null) {
+            String receiver = receiverText(text, access.receiverEndOffset());
+            if (receiver != null) {
+                addKotlinObjectMembers(candidates, templateFile, receiver);
+            }
+            return new ExpressionCompletions(prefix, candidates, true, Set.of());
         }
 
-        for (CompletionCandidate candidate : candidates.values()) {
-            prefixedResult.addElement(lookupElement(candidate));
+        if (!prefix.isBlank()) {
+            candidates = importCandidates(templateFile, prefix, true);
+        }
+        return new ExpressionCompletions(prefix, candidates, false, KteCompletionLookupPolicy.futureLocalNames(templateFile, hostOffset));
+    }
+
+    final class ExpressionCompletions {
+        private final String prefix;
+        private final Map<String, CompletionCandidate> candidates;
+        private final boolean receiver;
+        private final Set<String> futureLocals;
+        private final Set<String> nativeNames = new HashSet<>();
+
+        private ExpressionCompletions(String prefix, Map<String, CompletionCandidate> candidates,
+                                      boolean receiver, Set<String> futureLocals) {
+            this.prefix = prefix;
+            this.candidates = candidates;
+            this.receiver = receiver;
+            this.futureLocals = futureLocals;
+        }
+
+        boolean acceptNative(@NotNull LookupElement element) {
+            String name = element.getLookupString();
+            if (!candidates.containsKey(name) && !futureLocals.contains(name)) {
+                return true;
+            }
+            // Keep native members and scoped values. KTE owns top-level import edits.
+            if (!receiver && !KteCompletionLookupPolicy.isScopedValue(element)) {
+                return false;
+            }
+            nativeNames.add(name);
+            return true;
+        }
+
+        void addRemaining(@NotNull CompletionResultSet result) {
+            CompletionResultSet prefixedResult = result.withPrefixMatcher(prefix);
+            for (CompletionCandidate candidate : candidates.values()) {
+                if (!nativeNames.contains(candidate.lookupString())) {
+                    prefixedResult.addElement(lookupElement(candidate));
+                }
+            }
         }
     }
 
@@ -79,39 +117,6 @@ public final class KteKotlinCompletionSupplement {
         addPrefixImportCandidates(result, importResolver, prefix, includeCallables);
 
         return result;
-    }
-
-    private void addSimpleReceiverCandidates(@NotNull Map<String, CompletionCandidate> result,
-                                             @NotNull PsiFile templateFile,
-                                             int hostOffset) {
-        ReceiverAccess receiverAccess = receiverAccess(templateFile.getText(), hostOffset);
-        if (receiverAccess == null) {
-            return;
-        }
-
-        String receiverText = receiverText(templateFile.getText(), receiverAccess.receiverEndOffset());
-        if (receiverText == null) {
-            return;
-        }
-
-        addParameterTypeMembers(result, templateFile, receiverText);
-        addKotlinObjectMembers(result, templateFile, receiverText);
-    }
-
-    private void addParameterTypeMembers(@NotNull Map<String, CompletionCandidate> result,
-                                         @NotNull PsiFile templateFile,
-                                         @NotNull String receiverText) {
-        if (receiverText.contains(".")) {
-            return;
-        }
-
-        KteTemplateSignatureService.Parameter parameter =
-                KteTemplateSignatureService.resolve(templateFile).parameter(receiverText);
-        if (parameter == null || parameter.typeClass() == null) {
-            return;
-        }
-
-        addPsiClassMembers(result, parameter.typeClass());
     }
 
     private void addKotlinObjectMembers(@NotNull Map<String, CompletionCandidate> result,
@@ -185,59 +190,6 @@ public final class KteKotlinCompletionSupplement {
         }
     }
 
-    private void addPsiClassMembers(@NotNull Map<String, CompletionCandidate> result,
-                                    @NotNull PsiClass psiClass) {
-        for (PsiField field : psiClass.getAllFields()) {
-            addCandidate(result, new CompletionCandidate(field.getName(), null, false, field));
-        }
-        for (PsiClass innerClass : psiClass.getInnerClasses()) {
-            if (innerClass.getName() != null) {
-                addCandidate(result, new CompletionCandidate(innerClass.getName(), null, false, innerClass));
-            }
-        }
-        for (PsiMethod method : psiClass.getAllMethods()) {
-            addBeanPropertyCandidate(result, method);
-        }
-    }
-
-    private void addBeanPropertyCandidate(@NotNull Map<String, CompletionCandidate> result,
-                                          @NotNull PsiMethod method) {
-        if (method.getParameterList().getParametersCount() != 0) {
-            return;
-        }
-
-        String propertyName = propertyName(method.getName());
-        if (propertyName != null) {
-            addCandidate(result, new CompletionCandidate(propertyName, null, false, method));
-        }
-    }
-
-    @Nullable
-    private String propertyName(@NotNull String methodName) {
-        if (methodName.startsWith("get") && methodName.length() > "get".length()) {
-            return decapitalize(methodName.substring("get".length()));
-        }
-        if (methodName.startsWith("is") && methodName.length() > "is".length()) {
-            return decapitalize(methodName.substring("is".length()));
-        }
-        return null;
-    }
-
-    @NotNull
-    private String decapitalize(@NotNull String text) {
-        return text.isEmpty() ? text : Character.toLowerCase(text.charAt(0)) + text.substring(1);
-    }
-
-    private void addImportedVisibleNameCandidates(@NotNull Map<String, CompletionCandidate> result,
-                                                  @NotNull PsiFile templateFile) {
-        KteKotlinImportResolver importResolver = new KteKotlinImportResolver(templateFile);
-        for (KteKotlinImportResolver.ImportInfo importInfo : importResolver.imports()) {
-            if (!importInfo.star()) {
-                addCandidate(result, new CompletionCandidate(importInfo.visibleName(), null, false, null));
-            }
-        }
-    }
-
     @Nullable
     private ReceiverAccess receiverAccess(@NotNull String text, int offset) {
         int insertionStart = KteCompletionLookupPolicy.identifierStart(text, offset);
@@ -284,10 +236,8 @@ public final class KteKotlinCompletionSupplement {
                 continue;
             }
 
-            KteKotlinImportResolver.ImportCandidate resolvedCandidate =
-                    resolveImport(importResolver, importInfo, includeCallables);
-            PsiElement element = resolvedCandidate == null ? null : resolvedCandidate.element();
-            if (!includeCallables && !isClassLike(element)) {
+            PsiElement element = importResolver.resolveImportedReference(importInfo.text(), importInfo.visibleName());
+            if (element == null || !includeCallables && !isClassLike(element)) {
                 continue;
             }
 
@@ -298,18 +248,6 @@ public final class KteKotlinCompletionSupplement {
                     element
             ));
         }
-    }
-
-    @Nullable
-    private KteKotlinImportResolver.ImportCandidate resolveImport(@NotNull KteKotlinImportResolver importResolver,
-                                                                  @NotNull KteKotlinImportResolver.ImportInfo importInfo,
-                                                                  boolean includeCallables) {
-        for (KteKotlinImportResolver.ImportCandidate candidate : importResolver.importCandidates(importInfo.visibleName(), includeCallables)) {
-            if (candidate.qualifiedName().equals(importInfo.qualifiedName())) {
-                return candidate;
-            }
-        }
-        return null;
     }
 
     private void addPrefixImportCandidates(@NotNull Map<String, CompletionCandidate> result,
@@ -367,6 +305,10 @@ public final class KteKotlinCompletionSupplement {
 
     private void addCandidate(@NotNull Map<String, CompletionCandidate> result,
                               @NotNull CompletionCandidate candidate) {
+        // Only K2 knows whether the current receiver supports an extension.
+        if (candidate.psiElement() instanceof KtCallableDeclaration callable && callable.getReceiverTypeReference() != null) {
+            return;
+        }
         if (candidate.lookupString().isBlank() ||
                 KteCompletionLookupPolicy.isGeneratedComponentFunction(candidate.lookupString()) ||
                 KteCompletionGeneratedLookupNames.isGeneratedLookup(candidate.lookupString()) ||
@@ -469,7 +411,7 @@ public final class KteKotlinCompletionSupplement {
     private boolean isClassLike(@Nullable PsiElement element) {
         PsiElement navigationElement = navigationElement(element);
         return navigationElement instanceof KtClassOrObject ||
-                navigationElement instanceof com.intellij.psi.PsiClass;
+                navigationElement instanceof PsiClass;
     }
 
     private boolean isNoArgFunction(@Nullable PsiElement element) {
