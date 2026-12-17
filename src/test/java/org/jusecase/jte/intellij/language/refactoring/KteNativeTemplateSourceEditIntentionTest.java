@@ -1,8 +1,11 @@
 package org.jusecase.jte.intellij.language.refactoring;
 
-import org.jusecase.jte.intellij.language.KtePluginFixtureSupport;
-
 import com.intellij.codeInsight.intention.IntentionAction;
+import com.intellij.lang.annotation.HighlightSeverity;
+import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.editor.colors.CodeInsightColors;
+import com.intellij.psi.PsiDocumentManager;
+import org.jusecase.jte.intellij.language.KtePluginFixtureSupport;
 
 import java.util.List;
 
@@ -28,6 +31,61 @@ public class KteNativeTemplateSourceEditIntentionTest extends KtePluginFixtureSu
                 @param title: String
                 ${title}
                 """, myFixture.getFile().getText());
+    }
+
+    public void testUnusedImportWarningOffersSourceRemoval() {
+        myFixture.addFileToProject("src/com/example/Unused.kt", "package com.example\nclass Unused\n");
+        myFixture.configureByText("unused.kte", """
+                @import com.example.Unu<caret>sed
+                @param title: String
+                ${title}
+                """);
+        var warning = assertOneElement(myFixture.doHighlighting().stream()
+                .filter(info -> "Unused KTE import".equals(info.getDescription())).toList());
+        assertEquals(HighlightSeverity.WARNING, warning.getSeverity());
+        assertSame(CodeInsightColors.NOT_USED_ELEMENT_ATTRIBUTES, warning.forcedTextAttributesKey);
+        assertEquals("@import com.example.Unused",
+                topLevelFileText().substring(warning.getStartOffset(), warning.getEndOffset()));
+
+        myFixture.launchAction(singleIntention("Remove unused .kte import"));
+
+        assertEquals("@param title: String\n${title}\n", topLevelFileText());
+    }
+
+    public void testRemovalCannotDeleteContentAtAnOldImportOffset() {
+        assertStaleRemovalDoesNothing("<h1>Important template content</h1>\n@import com.example.Profile\n");
+    }
+
+    public void testRemovalCannotDeleteAReplacementImport() {
+        assertStaleRemovalDoesNothing("@import com.example.Another\n");
+    }
+
+    public void testRemovalExpiresWhenTheImportBecomesUsed() {
+        assertStaleRemovalDoesNothing("@import com.example.Profile\n@param item: Profile\n${item}\n");
+    }
+
+    public void testRemovalPreservesCommentBeforeImportOnSameLine() {
+        addProfileClass();
+        myFixture.configureByText("unused.kte", "<%-- Keep --%>@import com.example.Pro<caret>file\n");
+        myFixture.launchAction(singleIntention("Remove unused .kte import"));
+        assertEquals("<%-- Keep --%>\n", topLevelFileText());
+    }
+
+    private void assertStaleRemovalDoesNothing(String updated) {
+        addProfileClass();
+        var file = myFixture.configureByText("unused.kte", "@import com.example.Pro<caret>file\n");
+        var action = singleIntention("Remove unused .kte import");
+        var editor = myFixture.getEditor();
+        WriteCommandAction.runWriteCommandAction(getProject(), () -> {
+            editor.getDocument().setText(updated);
+            assertFalse(action.isAvailable(getProject(), editor, file));
+            PsiDocumentManager.getInstance(getProject()).commitDocument(editor.getDocument());
+        });
+
+        boolean available = action.isAvailable(getProject(), editor, file);
+        WriteCommandAction.runWriteCommandAction(getProject(), () -> action.invoke(getProject(), editor, file));
+        assertEquals(updated, topLevelFileText());
+        assertFalse(available);
     }
 
     public void testOptimizeImportsUnavailableForSeparatedImportBlocks() {

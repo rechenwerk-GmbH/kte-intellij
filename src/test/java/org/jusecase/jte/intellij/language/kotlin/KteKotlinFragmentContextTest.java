@@ -57,8 +57,9 @@ public class KteKotlinFragmentContextTest extends KtePluginFixtureSupport {
                 """);
         KteKotlinFragmentPlace place = findPlace(context, "profile.displayName");
 
-        String prefix = context.prefix(place);
-        String suffix = context.suffix(place);
+        KteKotlinFragmentContext.Scaffolding scaffolding = context.scaffolding(place);
+        String prefix = scaffolding.prefix();
+        String suffix = scaffolding.suffix();
 
         assertEquals("com.example.Profile", context.parameters().get("profile"));
         assertEquals("List<com.example.Profile>", context.parameters().get("profiles"));
@@ -83,7 +84,7 @@ public class KteKotlinFragmentContextTest extends KtePluginFixtureSupport {
                 """);
         KteKotlinFragmentPlace place = findPlace(context, "first.displayName");
 
-        String prefix = context.prefix(place);
+        String prefix = context.scaffolding(place).prefix();
 
         assertTrue(prefix.contains("val first = requireNotNull(page.careOfferingForm)\n"));
         assertFalse(prefix.contains("val future = first"));
@@ -102,12 +103,37 @@ public class KteKotlinFragmentContextTest extends KtePluginFixtureSupport {
                 """);
         KteKotlinFragmentPlace place = findPlace(context, "profile.displayName");
 
-        String prefix = context.prefix(place);
-        String suffix = context.suffix(place);
+        KteKotlinFragmentContext.Scaffolding scaffolding = context.scaffolding(place);
+        String prefix = scaffolding.prefix();
+        String suffix = scaffolding.suffix();
 
         assertTrue(prefix.contains("for (profile in profiles) {\n"));
         assertTrue(prefix.endsWith("for (profile in profiles) {\n"));
         assertEquals("\n}\n}\n", suffix);
+    }
+
+    public void testLocalsStayInTheirBlockAndPrecedeDependentLoops() {
+        var context = fragmentContext("""
+                @template.layout(left = @`
+                    !{val leftOnly = 1}
+                `, right = @`
+                    !{val values = listOf("a")}
+                    @for(item in values)
+                        !{val label = item}
+                        ${label.length}
+                    @else
+                        ${values.size}
+                    @endfor
+                `)
+                """);
+
+        String body = context.scaffolding(findPlace(context, "label.length")).prefix();
+        assertFalse(body, body.contains("leftOnly"));
+        assertTrue(body, body.endsWith("val values = listOf(\"a\")\nfor (item in values) {\nval label = item\n"));
+        String fallback = context.scaffolding(findPlace(context, "values.size")).prefix();
+        assertTrue(fallback, fallback.contains("val values"));
+        assertFalse(fallback, fallback.contains("item"));
+        assertFalse(fallback, fallback.contains("label"));
     }
 
     private KteKotlinFragmentContext fragmentContext(String text) {

@@ -3,6 +3,94 @@ package org.jusecase.jte.intellij.language.completion;
 import org.jusecase.jte.intellij.language.KtePluginFixtureSupport;
 
 public class KteNativeKotlinCompletionInsertionTest extends KtePluginFixtureSupport {
+    public void testMemberWinsOverSameNamedTopLevelFunction() {
+        assertValueCompletion("""
+                @param page: com.example.Page
+                ${page.mai<caret>}
+                """, "mai", "main");
+    }
+
+    public void testSafeCallMemberWinsOverSameNamedTopLevelFunction() {
+        assertValueCompletion("""
+                @param page: com.example.Page?
+                ${page?.mai<caret>}
+                """, "mai", "main");
+    }
+
+    public void testParameterWinsOverSameNamedTopLevelFunction() {
+        assertValueCompletion("""
+                @param main: String
+                @param mainHeading: String
+                ${mai<caret>}
+                """, "mai", "main");
+    }
+
+    public void testLocalWinsOverSameNamedTopLevelFunction() {
+        assertValueCompletion("""
+                !{val title = "Welcome"}
+                ${tit<caret>}
+                """, "tit", "title");
+    }
+
+    public void testLoopVariableWinsOverSameNamedTopLevelFunction() {
+        assertValueCompletion("""
+                @param titles: List<String>
+                @for(title in titles)
+                    ${tit<caret>}
+                @endfor
+                """, "tit", "title");
+    }
+
+    public void testLambdaParameterWinsOverSameNamedTopLevelFunction() {
+        assertValueCompletion("""
+                @param titles: List<String>
+                ${titles.map { title -> tit<caret> }}
+                """, "tit", "title");
+    }
+
+    public void testExplicitlyImportedFunctionDoesNotReplaceParameter() {
+        assertValueCompletion("""
+                @import com.example.main
+                @param main: String
+                ${mai<caret>}
+                """, "mai", "main");
+    }
+
+    public void testFunctionAutoImportAfterLoopVariableGoesOutOfScope() {
+        addCompletionCollisions();
+        String source = """
+                @param titles: List<String>
+                @for(title in titles)
+                    ${title}
+                @endfor
+                ${tit<caret>}
+                """;
+        myFixture.configureByText("page.kte", source);
+
+        chooseCompletion("title");
+
+        assertTopLevelFileEquals("@import com.example.title\n" + source.replace("tit<caret>", "title()"));
+    }
+
+    private void assertValueCompletion(String source, String prefix, String expected) {
+        addCompletionCollisions();
+        myFixture.configureByText("page.kte", source);
+
+        chooseCompletion(expected);
+
+        assertTopLevelFileEquals(source.replace(prefix + "<caret>", expected));
+    }
+
+    private void addCompletionCollisions() {
+        myFixture.addFileToProject("src/com/example/Application.kt", """
+                package com.example
+                fun main() { }
+                fun title() = "Default"
+                class Page(val main: String, val mainHeading: String)
+                """);
+        addJteRuntimeStubs();
+    }
+
     public void testNativeCompletionReplaysImportedTopLevelFunctionCallFromSourceExpression() {
         addNoArgTopLevelCompletionFunctions();
         addJteRuntimeStubs();
@@ -128,7 +216,14 @@ public class KteNativeKotlinCompletionInsertionTest extends KtePluginFixtureSupp
 
         chooseCompletion("isCurrentPage");
 
-        assertTopLevelFileContains("breadcrumbs.isCurrentPage");
+        myFixture.checkResult("""
+                @import com.example.navigation.breadcrumb.Breadcrumb
+                @import com.example.navigation.routing.RoutingUtils.isCurrentPage
+                @param breadcrumbs: List<Breadcrumb>?
+                @if(breadcrumbs.isCurrentPage(<caret>))
+                    ${breadcrumbs}
+                @endif
+                """);
     }
 
     public void testNativeCompletionReplaysImportedTypeInParamType() {

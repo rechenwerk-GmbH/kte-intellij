@@ -5,6 +5,8 @@ import com.intellij.codeInsight.lookup.LookupElement;
 import com.intellij.lang.annotation.HighlightSeverity;
 import com.intellij.lang.injection.InjectedLanguageManager;
 import com.intellij.openapi.application.PathManager;
+import com.intellij.openapi.roots.LibraryOrderEntry;
+import com.intellij.openapi.roots.ModuleRootManager;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiReference;
@@ -42,13 +44,22 @@ public abstract class KtePluginFixtureSupport extends LightJavaCodeInsightFixtur
     }
 
     private void addKotlinStdlibToModule() {
+        // IntelliJ reuses light test modules. Duplicate stdlib entries slow down K2 completion.
+        var module = myFixture.getModule();
+        for (var entry : ModuleRootManager.getInstance(module).getOrderEntries()) {
+            if (entry instanceof LibraryOrderEntry library && library.isValid()
+                    && "kotlin-stdlib".equals(library.getLibraryName())) {
+                return;
+            }
+        }
+
         Path kotlinLib = Path.of(PathManager.getHomePath(), "plugins", "Kotlin", "kotlinc", "lib");
         if (!Files.exists(kotlinLib.resolve("kotlin-stdlib.jar"))) {
             return;
         }
 
         PsiTestUtil.addLibrary(
-                myFixture.getModule(),
+                module,
                 "kotlin-stdlib",
                 kotlinLib.toString(),
                 "kotlin-stdlib.jar",
@@ -165,6 +176,21 @@ public abstract class KtePluginFixtureSupport extends LightJavaCodeInsightFixtur
                 """);
     }
 
+    protected void addActualJteRuntimeToModule() {
+        String classResource = gg.jte.TemplateOutput.class.getResource("TemplateOutput.class").toExternalForm();
+        int archiveEnd = classResource.indexOf("!/");
+        if (!classResource.startsWith("jar:") || archiveEnd < 0) {
+            throw new IllegalStateException("Cannot locate actual jte runtime JAR: " + classResource);
+        }
+        Path runtimeJar = Path.of(java.net.URI.create(classResource.substring("jar:".length(), archiveEnd)));
+        PsiTestUtil.addLibrary(
+                myFixture.getModule(),
+                "jte-runtime",
+                runtimeJar.getParent().toString(),
+                runtimeJar.getFileName().toString()
+        );
+    }
+
     protected void addNestedObjectAndExtensionFixture() {
         myFixture.addFileToProject("src/com/example/navigation/breadcrumb/Breadcrumb.kt", """
                 package com.example.navigation.breadcrumb
@@ -206,15 +232,6 @@ public abstract class KtePluginFixtureSupport extends LightJavaCodeInsightFixtur
 
     protected void addTemplateRoot() {
         myFixture.addFileToProject(".jteroot", "");
-    }
-
-    protected void addCareOfferingSectionTemplate() {
-        myFixture.addFileToProject("components/care_offering_form_section.kte", """
-                @import com.example.CareOfferingForm
-                @param form: CareOfferingForm
-
-                <section>${form.displayName}</section>
-                """);
     }
 
     protected void addCardTemplate() {
@@ -272,23 +289,6 @@ public abstract class KtePluginFixtureSupport extends LightJavaCodeInsightFixtur
                 """);
     }
 
-    protected void addProfileSummaryTemplate() {
-        myFixture.addFileToProject("components/profileSummary.kte", """
-                @import com.example.Profile
-                @param profile: Profile
-                @param title: String
-                @param optionalEmail: String? = null
-                @param tags: List<String>
-                @param content: gg.jte.Content
-
-                <article>
-                    <h3>${title}</h3>
-                    @template.components.tagList(tags = tags)
-                    ${content}
-                </article>
-                """);
-    }
-
     protected void addTagListTemplate() {
         myFixture.addFileToProject("components/tagList.kte", """
                 @param tags: List<String>
@@ -328,30 +328,8 @@ public abstract class KtePluginFixtureSupport extends LightJavaCodeInsightFixtur
                 .toList();
     }
 
-    protected void assertContainsDescription(String description) {
-        assertContainsDescription(errorDescriptions(), description);
-    }
-
     protected void assertContainsDescription(List<String> descriptions, String description) {
         assertTrue("Expected " + description + " in " + descriptions, descriptions.contains(description));
-    }
-
-    protected void assertDoesNotContainDescription(String description) {
-        assertDoesNotContainDescription(errorDescriptions(), description);
-    }
-
-    protected void assertDoesNotContainDescription(List<String> descriptions, String description) {
-        assertFalse("Did not expect " + description + " in " + descriptions, descriptions.contains(description));
-    }
-
-    protected void assertContainsWarningDescription(String description) {
-        List<String> descriptions = warningDescriptions();
-        assertTrue("Expected warning " + description + " in " + descriptions, descriptions.contains(description));
-    }
-
-    protected void assertDoesNotContainWarningDescription(String description) {
-        List<String> descriptions = warningDescriptions();
-        assertFalse("Did not expect warning " + description + " in " + descriptions, descriptions.contains(description));
     }
 
     protected void assertNoContractErrors() {

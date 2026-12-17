@@ -1,11 +1,15 @@
 package org.jusecase.jte.intellij.language;
 
+import com.intellij.codeInsight.TargetElementUtil;
+import com.intellij.codeInsight.documentation.DocumentationManager;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.platform.backend.documentation.DocumentationData;
 import com.intellij.platform.backend.documentation.DocumentationResult;
 import com.intellij.platform.backend.documentation.DocumentationTarget;
 import com.intellij.platform.backend.documentation.PsiDocumentationTargetProvider;
 import com.intellij.psi.PsiElement;
+import org.jusecase.jte.intellij.language.psi.JtePsiParam;
+import org.jusecase.jte.intellij.language.psi.JtePsiTemplateName;
 
 public class KteKotlinDocumentationProviderTest extends KtePluginFixtureSupport {
     public void testKotlinStringParamTypeUsesPlatformDocumentation() {
@@ -32,6 +36,26 @@ public class KteKotlinDocumentationProviderTest extends KtePluginFixtureSupport 
         assertTrue(info, plainDocumentationText(info).contains("List"));
     }
 
+    public void testParameterNameOwnsNavigationAndDocumentation() {
+        String source = "@param post: String\n${post}\n";
+        myFixture.configureByText("item.kte", source);
+        var editor = myFixture.getEditor();
+        int flags = TargetElementUtil.ELEMENT_NAME_ACCEPTED | TargetElementUtil.REFERENCED_ELEMENT_ACCEPTED;
+        var targets = TargetElementUtil.getInstance();
+        int keyword = source.indexOf("param") + 2;
+        int name = source.indexOf("post");
+        editor.getCaretModel().moveToOffset(keyword);
+        assertNull(targets.findTargetElement(editor, flags, keyword));
+        assertNull(quickNavigateInfoAtCaret());
+
+        editor.getCaretModel().moveToOffset(name + 1);
+        var declaration = targets.findTargetElement(editor, flags, name + 1);
+        assertInstanceOf(declaration, JtePsiParam.class);
+        assertEquals(name, declaration.getTextOffset());
+        assertEquals("post: String", quickNavigateInfoAtCaret());
+        assertSame(declaration, targets.findTargetElement(editor, flags, source.lastIndexOf("post")));
+    }
+
     public void testQuickNavigateInfoForTemplateParamShowsDeclarationType() {
         addProfileClass();
 
@@ -46,7 +70,7 @@ public class KteKotlinDocumentationProviderTest extends KtePluginFixtureSupport 
         assertEquals("profile: Profile", info);
     }
 
-    public void testQuickNavigateInfoForNullableTemplateParamUsesK2RenderedSignatureType() {
+    public void testQuickNavigateInfoForNullableTemplateParamShowsDeclaredType() {
         addProfileClass();
 
         myFixture.configureByText("profile.kte", """
@@ -58,6 +82,29 @@ public class KteKotlinDocumentationProviderTest extends KtePluginFixtureSupport 
         String info = quickNavigateInfoAtCaret();
 
         assertEquals("profile: Profile?", info);
+    }
+
+    public void testQuickNavigateInfoPreservesImportedTypeAlias() {
+        addProfileClass();
+
+        myFixture.configureByText("profile.kte", """
+                @import com.example.Profile as Person
+                @param profile: Person?
+                ${pro<caret>file?.displayName}
+                """);
+
+        assertEquals("profile: Person?", quickNavigateInfoAtCaret());
+    }
+
+    public void testTemplateDocumentationKeepsUnknownSourceType() {
+        addTemplateRoot();
+        myFixture.addFileToProject("components/broken.kte", "@param profile: MissingProfile\n");
+        myFixture.configureByText("parent.kte", "@template.components.bro<caret>ken(profile = null)\n");
+
+        String info = quickNavigateInfoAtCaret();
+
+        assertNotNull(info);
+        assertTrue(info, info.contains("profile: MissingProfile"));
     }
 
     public void testKotlinPropertyDocumentationFallsBackToPlatformProvider() {
@@ -247,6 +294,42 @@ public class KteKotlinDocumentationProviderTest extends KtePluginFixtureSupport 
         assertTrue(documentation, documentationText.contains("template components.signatureKitchenSink("));
         assertTrue(documentation, documentationText.contains("profile: Profile"));
         assertTrue(documentation, documentationText.contains("vararg labels: String"));
+    }
+
+    public void testTemplateCallDocumentationExcludesNestedTemplateNames() {
+        addTemplateRoot();
+        myFixture.addFileToProject("ui/modal/modal_shell.kte", """
+                @param id: String
+                @param body: gg.jte.Content? = null
+                """);
+        myFixture.addFileToProject("form/fields/text_input.kte", "@param name: String\n");
+        myFixture.configureByText("parent.kte", """
+                @template.ui.modal.modal_<caret>shell(
+                    id = "modal",
+                    body = @`
+                        @template.form.fields.text_input(name = "field")
+                    `
+                )
+                """);
+
+        String info = quickNavigateInfoAtCaret();
+        String documentation = documentationAtCaret();
+        assertNotNull(info);
+        assertNotNull(documentation);
+        assertTrue(info, info.startsWith("template ui.modal.modal_shell("));
+        assertFalse(info, info.contains("form.fields.text_input"));
+        assertFalse(documentation, plainDocumentationText(documentation).contains("form.fields.text_input"));
+        PsiElement original = elementAtCaret();
+        PsiElement target = DocumentationManager.getInstance(getProject())
+                .findTargetElement(myFixture.getEditor(), myFixture.getFile(), original);
+        assertNotNull(target);
+        assertTrue(target.toString(), target instanceof JtePsiTemplateName);
+        var managerProvider = DocumentationManager.getProviderFromElement(target);
+        assertEquals(info, managerProvider.getQuickNavigateInfo(target, original));
+        String managedDocumentation = managerProvider.generateDoc(target, original);
+        assertNotNull(managedDocumentation);
+        assertTrue(managedDocumentation, plainDocumentationText(managedDocumentation)
+                .contains("template ui.modal.modal_shell("));
     }
 
     public void testUnresolvedTemplateReferenceDoesNotShowMisleadingSignature() {

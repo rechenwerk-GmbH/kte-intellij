@@ -7,6 +7,7 @@ import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiManager;
+import com.intellij.psi.PsiModifier;
 import com.intellij.psi.search.FileTypeIndex;
 import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.search.PsiShortNamesCache;
@@ -24,13 +25,14 @@ import org.jetbrains.kotlin.psi.KtProperty;
 import org.jusecase.jte.intellij.language.kotlin.KteKotlinAnalysisContextService;
 import org.jusecase.jte.intellij.language.psi.JtePsiImport;
 import org.jusecase.jte.intellij.language.psi.JtePsiJavaInjection;
-import org.jusecase.jte.intellij.language.template.KteKotlinTypeText;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -64,6 +66,35 @@ public final class KteKotlinImportResolver {
     }
 
     @NotNull
+    public List<String> importableClassNames(@NotNull String name) {
+        // Quick-fix availability can be queried repeatedly. Use the exact-name index
+        // for both Java and Kotlin light classes, avoiding the completion source scan.
+        List<ImportInfo> imports = imports();
+        if (imports.stream().anyMatch(info -> !info.star() && name.equals(info.visibleName()))) {
+            return List.of();
+        }
+        Set<String> classes = new TreeSet<>();
+        for (PsiClass candidate : PsiShortNamesCache.getInstance(project).getClassesByName(name, scope)) {
+            String qualifiedName = candidate.getQualifiedName();
+            if (qualifiedName != null && isPublicType(candidate) &&
+                    !(candidate.getNavigationElement() instanceof KtFile) &&
+                    imports.stream().noneMatch(info -> qualifiedName.equals(info.qualifiedName()))) {
+                classes.add(qualifiedName);
+            }
+        }
+        return List.copyOf(classes);
+    }
+
+    private static boolean isPublicType(PsiClass candidate) {
+        for (PsiClass type = candidate; type != null; type = type.getContainingClass()) {
+            if (!type.hasModifierProperty(PsiModifier.PUBLIC)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    @NotNull
     public List<ImportCandidate> importCandidates(@NotNull String visibleName, boolean includeCallables) {
         String candidateName = KteKotlinTypeText.shortName(visibleName);
         Map<String, ImportCandidate> result = new LinkedHashMap<>();
@@ -90,7 +121,12 @@ public final class KteKotlinImportResolver {
 
     @NotNull
     public List<ImportInfo> imports() {
-        List<ImportInfo> result = new ArrayList<>();
+        return importDirectives().stream().map(ImportDirective::info).toList();
+    }
+
+    @NotNull
+    public List<ImportDirective> importDirectives() {
+        List<ImportDirective> result = new ArrayList<>();
         for (JtePsiImport importElement : PsiTreeUtil.findChildrenOfType(templateFile, JtePsiImport.class)) {
             JtePsiJavaInjection injection = PsiTreeUtil.getChildOfType(importElement, JtePsiJavaInjection.class);
             if (injection == null) {
@@ -99,7 +135,7 @@ public final class KteKotlinImportResolver {
 
             String importText = injection.getText().trim();
             if (!importText.isEmpty()) {
-                result.add(parseImport(importText));
+                result.add(new ImportDirective(injection, parseImport(importText)));
             }
         }
 
@@ -114,16 +150,6 @@ public final class KteKotlinImportResolver {
         }
 
         return resolveImport(importInfo);
-    }
-
-    @Nullable
-    public PsiElement resolveImportedVisibleName(@NotNull String visibleName) {
-        for (ImportInfo importInfo : imports()) {
-            if (!importInfo.star() && importInfo.visibleName().equals(visibleName)) {
-                return resolveImport(importInfo);
-            }
-        }
-        return null;
     }
 
     @Nullable
@@ -339,6 +365,9 @@ public final class KteKotlinImportResolver {
     }
 
     public record ImportCandidate(@NotNull String qualifiedName, @Nullable PsiElement element) {
+    }
+
+    public record ImportDirective(@NotNull JtePsiJavaInjection source, @NotNull ImportInfo info) {
     }
 
     public record ImportInfo(@NotNull String text,

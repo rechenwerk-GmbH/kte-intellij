@@ -10,6 +10,8 @@ plugins {
     id("org.jetbrains.intellij.platform") version "2.10.5"
 }
 
+version = "0.3.0"
+
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(21)
@@ -40,6 +42,7 @@ dependencies {
     }
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("gg.jte:jte-runtime:3.2.4")
 }
 
 intellijPlatform {
@@ -47,7 +50,7 @@ intellijPlatform {
     pluginConfiguration {
         id = "de.rechenwerk.kte"
         name = "KTE"
-        version = "0.2.1"
+        version = project.version.toString()
     }
     projectName = "kte-intellij"
     publishing {
@@ -66,5 +69,10 @@ tasks {
     patchPluginXml {
         sinceBuild = provider { intellijSinceBuild }
         untilBuild = provider { null }
+    }
+
+    test {
+        // Kotlin analysis fixtures retain IDE caches across tests; the default 2 GiB heap thrashes.
+        maxHeapSize = "4g"
     }
 }

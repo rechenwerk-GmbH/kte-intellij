@@ -9,6 +9,20 @@ import com.intellij.psi.PsiFile;
 import java.util.List;
 
 public class KteInjectedKotlinCompletionScopeTest extends KtePluginFixtureSupport {
+    public void testFunctionInsertionDoesNotLeaveAnInjectedFragment() {
+        myFixture.addFileToProject("src/com/example/Page.kt", "package com.example\nclass Page { fun title() = \"Hi\" }");
+        PsiFile configuredFile = myFixture.configureByText("page.kte", """
+                @param page: com.example.Page
+                ${page.tit<caret>}
+                """);
+        chooseCompletion("title");
+        myFixture.checkResult("""
+                @param page: com.example.Page
+                ${page.title()<caret>}
+                """);
+        assertNoInjectedElementAtCaret(configuredFile);
+    }
+
     public void testKteExpressionDoesNotCreateInjectedKotlinFileOutsideCompletion() {
         addProfileClassWithKotlinProperties();
 

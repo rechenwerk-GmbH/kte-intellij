@@ -7,10 +7,9 @@ import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiNamedElement;
 import com.intellij.psi.util.PsiTreeUtil;
 import org.jusecase.jte.intellij.language.psi.JtePsiJavaInjection;
+import org.jusecase.jte.intellij.language.psi.JtePsiParam;
 
-import java.util.Set;
-
-public class KteKotlinFragmentSemanticServiceTest extends KtePluginFixtureSupport {
+public class KteKotlinSemanticServiceTest extends KtePluginFixtureSupport {
     public void testResolvesPropertyReferenceFromScopedFragment() {
         addProfileClassWithKotlinProperties();
 
@@ -38,7 +37,8 @@ public class KteKotlinFragmentSemanticServiceTest extends KtePluginFixtureSuppor
         PsiElement resolved = resolveInFragment("profile.displayName", "profile");
 
         assertSame(myFixture.getFile(), resolved.getContainingFile());
-        assertTrue(Set.of("profile: Profile", "profile").contains(resolved.getText()));
+        assertTrue(resolved instanceof JtePsiParam);
+        assertEquals("profile", ((JtePsiParam) resolved).getName());
     }
 
     public void testMapsVisibleStatementLocalBackToTemplateStatement() {
@@ -99,7 +99,7 @@ public class KteKotlinFragmentSemanticServiceTest extends KtePluginFixtureSuppor
         JtePsiJavaInjection injection = injection(injectionText);
         int offset = injection.getText().indexOf(referenceText);
         assertTrue("Expected reference text '" + referenceText + "' in " + injection.getText(), offset >= 0);
-        return KteKotlinFragmentSemanticService.resolveReferenceAtTemplateRange(
+        return KteKotlinSemanticService.resolveReferenceAtTemplateRange(
                 injection,
                 TextRange.from(offset, referenceText.length())
         );
