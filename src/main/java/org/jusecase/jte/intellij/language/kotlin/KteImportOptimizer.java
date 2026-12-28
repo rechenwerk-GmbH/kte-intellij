@@ -13,12 +13,10 @@ import org.jusecase.jte.intellij.language.refactoring.KteNativeTemplateSourceEdi
 import java.util.List;
 
 
-/**
- * @author Jôph E.F. Yamba
- * @since 28/12/2026
- **/
 public class KteImportOptimizer implements ImportOptimizer {
+    
     private final KteKotlinFileAnalysis analysis = new KteKotlinFileAnalysis();
+    
     @Override
     public boolean supports(@NotNull PsiFile file) {
         return file instanceof KtePsiFile;
@@ -26,13 +24,16 @@ public class KteImportOptimizer implements ImportOptimizer {
     
     @Override
     public @NotNull Runnable processFile(@NotNull PsiFile file) {
-        if (!supports(file))
+        
+        if (!supports(file)) {
             return EmptyRunnable.INSTANCE;
+        }
         
         KteKotlinFileAnalysis.Result result = analysis.collectForEditor(file);
         
-        if (result.analysisUnavailable())
+        if (result.analysisUnavailable()) {
             return EmptyRunnable.INSTANCE;
+        }
         
         List<TextRange> unusedImportRanges = result.diagnostics()
                 .stream()
@@ -40,9 +41,10 @@ public class KteImportOptimizer implements ImportOptimizer {
                 .map(KteKotlinFileAnalysis.Diagnostic::range)
                 .toList();
         
-        if (unusedImportRanges.isEmpty())
+        if (unusedImportRanges.isEmpty()) {
             return EmptyRunnable.INSTANCE;
+        }
         
-        return () -> KteNativeTemplateSourceEditUtil.removeImports(file, unusedImportRanges);
+        return () -> KteNativeTemplateSourceEditUtil.optimizeImports(file, unusedImportRanges);
     }
 }

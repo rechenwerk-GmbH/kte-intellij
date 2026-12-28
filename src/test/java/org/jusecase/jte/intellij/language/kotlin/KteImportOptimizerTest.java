@@ -4,10 +4,6 @@ import com.intellij.codeInsight.actions.OptimizeImportsProcessor;
 
 import org.jusecase.jte.intellij.language.KtePluginFixtureSupport;
 
-/**
- * @author Jôph E.F. Yamba
- * @since 28/12/2026
- **/
 public class KteImportOptimizerTest extends KtePluginFixtureSupport {
     
     public void testOptimizeImportsRemovesUnusedImports() {

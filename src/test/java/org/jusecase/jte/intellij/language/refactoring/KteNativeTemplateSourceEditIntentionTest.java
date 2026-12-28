@@ -12,7 +12,7 @@ import org.jusecase.jte.intellij.language.KtePluginFixtureSupport;
 import java.util.List;
 
 public class KteNativeTemplateSourceEditIntentionTest extends KtePluginFixtureSupport {
-    public void testOptimizeImportsSortsAndDeduplicatesTopLevelImports() {
+    public void testOrganizeImportsSortsAndDeduplicatesTopLevelImports() {
         addImportTargets();
 
         myFixture.configureByText("imports.kte", """
@@ -23,8 +23,9 @@ public class KteNativeTemplateSourceEditIntentionTest extends KtePluginFixtureSu
                 @param title: String
                 ${title}
                 """);
-
-        myFixture.launchAction(singleIntention("Optimize .kte imports"));
+        WriteCommandAction.runWriteCommandAction(getProject(), () -> {
+            KteNativeTemplateSourceEditUtil.organizeImports(myFixture.getFile());
+        });
 
         assertEquals("""
                 @import com.example.Alpha
@@ -189,11 +190,12 @@ public class KteNativeTemplateSourceEditIntentionTest extends KtePluginFixtureSu
     }
     
     
-    public void testRemoveImportsAcceptsRangesInAnyOrder() {
+    public void testRemoveImportsAcceptsRangesInAnyOrderAndOrganizeTheRemaining() {
         myFixture.configureByText("imports.kte", """
             @import com.example.First
-            @import com.example.Used
+            @import dev.example.Person
             @import com.example.Last
+            @import com.example.Used
             <p>Hello</p>
             """);
         
@@ -201,11 +203,12 @@ public class KteNativeTemplateSourceEditIntentionTest extends KtePluginFixtureSu
         TextRange lastImportRange = rangeOf("@import com.example.Last");
         
         WriteCommandAction.runWriteCommandAction(getProject(), () -> {
-            KteNativeTemplateSourceEditUtil.removeImports(myFixture.getFile(), List.of(lastImportRange, firstImportRange));
+            KteNativeTemplateSourceEditUtil.optimizeImports(myFixture.getFile(), List.of(lastImportRange, firstImportRange));
         });
         
         assertEquals("""
             @import com.example.Used
+            @import dev.example.Person
             <p>Hello</p>
             """, 
             myFixture.getFile().getText()
