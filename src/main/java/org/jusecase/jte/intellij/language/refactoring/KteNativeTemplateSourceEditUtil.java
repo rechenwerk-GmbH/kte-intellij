@@ -69,6 +69,15 @@ public final class KteNativeTemplateSourceEditUtil {
                 text.subSequence(range.getEndOffset(), line.getEndOffset()).toString().isBlank();
         delete(file, standalone ? line : range);
     }
+    
+    public static void removeImports(@NotNull PsiFile file, @NotNull List<TextRange> ranges) {
+        ranges.stream()
+                .sorted(Comparator.comparing(TextRange::getStartOffset))
+                .toList()
+                .reversed()
+                .forEach(range -> removeImport(file, range));
+        optimizeImports(file);
+    }
 
     @NotNull
     public static TextRange argumentRemovalRange(@NotNull PsiFile file, @NotNull TextRange argumentRange) {
