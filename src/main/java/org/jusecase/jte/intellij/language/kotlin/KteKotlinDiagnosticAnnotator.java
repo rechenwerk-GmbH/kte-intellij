@@ -13,6 +13,7 @@ import org.jusecase.jte.intellij.language.psi.KtePsiFile;
 import org.jusecase.jte.intellij.language.refactoring.KteAddImportIntention;
 import org.jusecase.jte.intellij.language.refactoring.KteRemoveImportIntention;
 import org.jusecase.jte.intellij.language.refactoring.KteOptimizeImportsIntention;
+import org.jusecase.jte.intellij.language.refactoring.KteRemoveParameterIntention;
 
 import java.util.List;
 
@@ -57,7 +58,11 @@ public final class KteKotlinDiagnosticAnnotator implements Annotator {
                 if (fix != null) {
                     builder = builder.withFix(fix);
                 }
+            } else if ("UNUSED_PARAMETER".equals(diagnostic.factoryName())) {
+                builder = builder.textAttributes(CodeInsightColors.NOT_USED_ELEMENT_ATTRIBUTES)
+                        .withFix(new KteRemoveParameterIntention(templateFile, diagnostic.range()));
             }
+            
             builder.create();
         }
         for (KteKotlinFileAnalysis.SemanticHighlight highlight : result.highlights()) {

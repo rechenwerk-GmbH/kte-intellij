@@ -3,6 +3,7 @@ package org.jusecase.jte.intellij.language.refactoring;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiDocumentManager;
+import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.util.PsiTreeUtil;
 import org.jetbrains.annotations.NotNull;
@@ -10,6 +11,7 @@ import org.jetbrains.annotations.Nullable;
 import org.jusecase.jte.intellij.language.KteLanguage;
 import org.jusecase.jte.intellij.language.psi.JtePsiImport;
 import org.jusecase.jte.intellij.language.psi.JtePsiJavaInjection;
+import org.jusecase.jte.intellij.language.psi.JtePsiParam;
 import org.jusecase.jte.intellij.language.psi.KtePsiFile;
 
 import java.util.ArrayList;
@@ -71,6 +73,34 @@ public final class KteNativeTemplateSourceEditUtil {
                 text.subSequence(line.getStartOffset(), range.getStartOffset()).toString().isBlank() &&
                 text.subSequence(range.getEndOffset(), line.getEndOffset()).toString().isBlank();
         delete(file, standalone ? line : range);
+    }    
+    
+    /**
+     * Removes the parameter at the specified range.
+     */
+    static void removeParameter(@NotNull PsiFile file, @NotNull TextRange range) {
+        PsiElement element = file.findElementAt(range.getStartOffset());
+        
+        JtePsiParam parameter = PsiTreeUtil.getParentOfType(element, JtePsiParam.class);
+        
+        if (parameter == null) {
+            return;
+        }
+        
+        Document document = document(file);
+        if (document == null) {
+            return;
+        }
+        
+        TextRange parameterRange = parameter.getTextRange();
+        TextRange line = lineRange(document, parameterRange);
+        CharSequence text = document.getCharsSequence();
+        
+        boolean standalone = line.contains(parameterRange) &&
+                text.subSequence(line.getStartOffset(), parameterRange.getStartOffset()).toString().isBlank() &&
+                text.subSequence(parameterRange.getEndOffset(), line.getEndOffset()).toString().isBlank();
+        
+        delete(file, standalone ? line : parameterRange);
     }
 
     @NotNull
