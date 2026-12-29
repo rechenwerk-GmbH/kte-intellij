@@ -94,12 +94,9 @@ Requires IntelliJ IDEA 2026.1 or newer with the bundled Kotlin plugin.
                    implementationClass="org.jusecase.jte.intellij.language.KteTemplateDiagnosticAnnotator"/>
         <annotator language="KotlinTemplateEngine"
                    implementationClass="org.jusecase.jte.intellij.language.kotlin.KteKotlinDiagnosticAnnotator"/>
-        <intentionAction>
-            <className>org.jusecase.jte.intellij.language.refactoring.KteOptimizeImportsIntention</className>
-            <category>KTE</category>
-            <language>KotlinTemplateEngine</language>
-        </intentionAction>
-
+        
+        <lang.importOptimizer language="KotlinTemplateEngine" implementationClass="org.jusecase.jte.intellij.language.kotlin.KteImportOptimizer"/>
+        
         <lang.commenter language="KotlinTemplateEngine" implementationClass="org.jusecase.jte.intellij.language.KteCommenter"/>
         <useScopeEnlarger implementation="org.jusecase.jte.intellij.language.refactoring.KteUseScopeEnlarger"/>
 

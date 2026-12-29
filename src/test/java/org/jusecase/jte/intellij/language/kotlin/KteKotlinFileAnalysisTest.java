@@ -310,6 +310,35 @@ public class KteKotlinFileAnalysisTest extends KtePluginFixtureSupport {
         assertTrue(result.diagnostics().isEmpty());
         assertTrue(result.highlights().isEmpty());
     }
+    
+    public void testUnusedParameterDiagnostics() {
+        myFixture.configureByText("params.kte", """
+            @param used: String
+            @param unused: String
+            ${used}
+            """);
+        
+        var diagnostics = analyze().diagnostics();
+        
+        var diagnostic = diagnostics.getFirst();
+        assertEquals("UNUSED_PARAMETER", diagnostic.factoryName());
+        assertEquals("Unused @param", diagnostic.message());
+        assertEquals("unused", diagnostic.range().substring(myFixture.getFile().getText()));
+    }
+    
+    public void testFunctionalParameterUsageAndUnusedDetection() {
+        myFixture.configureByText("functional-params.kte", """
+                @param usedAction: (String) -> String
+                @param unusedAction: () -> Unit
+                ${usedAction("ok")}
+                """);
+        
+        var diagnostics = analyze().diagnostics();
+        
+        var diagnostic = diagnostics.getFirst();
+        assertEquals("UNUSED_PARAMETER", diagnostic.factoryName());
+        assertEquals("unusedAction", diagnostic.range().substring(myFixture.getFile().getText()));
+    }
 
     private void assertColor(KteKotlinFileAnalysis.Result result,
                              TextRange context,

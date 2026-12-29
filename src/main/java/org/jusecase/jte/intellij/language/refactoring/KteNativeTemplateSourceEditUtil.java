@@ -3,20 +3,21 @@ package org.jusecase.jte.intellij.language.refactoring;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiDocumentManager;
+import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiReference;
+import com.intellij.psi.search.searches.ReferencesSearch;
 import com.intellij.psi.util.PsiTreeUtil;
+import com.intellij.util.Query;
+
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jusecase.jte.intellij.language.KteLanguage;
-import org.jusecase.jte.intellij.language.psi.JtePsiImport;
-import org.jusecase.jte.intellij.language.psi.JtePsiJavaInjection;
-import org.jusecase.jte.intellij.language.psi.KtePsiFile;
+import org.jusecase.jte.intellij.language.psi.*;
+import org.jusecase.jte.intellij.language.template.KteTemplateCallArguments;
+import org.jusecase.jte.intellij.language.template.KteTemplateSignatureService;
 
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
+import java.util.*;
 
 public final class KteNativeTemplateSourceEditUtil {
     private KteNativeTemplateSourceEditUtil() {
@@ -55,7 +56,10 @@ public final class KteNativeTemplateSourceEditUtil {
     public static void insert(@NotNull PsiFile file, int offset, @NotNull String text) {
         replace(file, TextRange.create(offset, offset), text);
     }
-
+    
+    /**
+     * Removes the import at the specified range.
+     */
     static void removeImport(@NotNull PsiFile file, @NotNull TextRange range) {
         Document document = document(file);
         if (document == null || !isValidRange(file, range)) {
@@ -68,8 +72,92 @@ public final class KteNativeTemplateSourceEditUtil {
                 text.subSequence(line.getStartOffset(), range.getStartOffset()).toString().isBlank() &&
                 text.subSequence(range.getEndOffset(), line.getEndOffset()).toString().isBlank();
         delete(file, standalone ? line : range);
+    }    
+    
+    /**
+     * Removes the parameter at the specified range.
+     */
+    static void removeParameter(@NotNull PsiFile file, @NotNull TextRange range) {
+        PsiElement element = file.findElementAt(range.getStartOffset());
+        
+        JtePsiParam parameter = PsiTreeUtil.getParentOfType(element, JtePsiParam.class);
+        
+        if (parameter == null) {
+            return;
+        }
+        
+        Document document = document(file);
+        if (document == null) {
+            return;
+        }
+        
+        removeArgumentsFromCallingTemplates(parameter);
+        
+        TextRange parameterRange = parameter.getTextRange();
+        TextRange line = lineRange(document, parameterRange);
+        CharSequence text = document.getCharsSequence();
+        
+        boolean standalone = line.contains(parameterRange) &&
+                text.subSequence(line.getStartOffset(), parameterRange.getStartOffset()).toString().isBlank() &&
+                text.subSequence(parameterRange.getEndOffset(), line.getEndOffset()).toString().isBlank();
+        
+        delete(file, standalone ? line : parameterRange);
     }
-
+    
+    private static void removeArgumentsFromCallingTemplates(@NotNull JtePsiParam parameter) {
+        PsiFile declaringTemplate = parameter.getContainingFile();
+        List<KteTemplateSignatureService.Parameter> signature = KteTemplateSignatureService.resolve(declaringTemplate).parameters();
+        
+        int parameterIndex = 0;
+        while (parameterIndex < signature.size() && signature.get(parameterIndex).sourceElement() != parameter) {
+            parameterIndex++;
+        }
+        if (parameterIndex == signature.size()) {
+            return;
+        }
+        String parameterName = signature.get(parameterIndex).name();
+        boolean canRemoveByPosition = signature.subList(0, parameterIndex + 1).stream()
+                .noneMatch(KteTemplateSignatureService.Parameter::vararg);
+        
+        Set<JtePsiTemplate> templateCalls = new LinkedHashSet<>();
+        for (PsiReference templateReference : ReferencesSearch.search(declaringTemplate).findAll()) {
+            JtePsiTemplate templateCall = PsiTreeUtil.getParentOfType(templateReference.getElement(), JtePsiTemplate.class);
+            
+            if (templateCall != null) {
+                templateCalls.add(templateCall);
+            }
+        }
+        
+        Map<PsiFile, List<TextRange>> removalRangesByCallingTemplate = new LinkedHashMap<>();
+        for (JtePsiTemplate templateCall : templateCalls) {
+            PsiFile callingTemplate = templateCall.getContainingFile();
+            List<KteTemplateCallArguments.Argument> arguments = KteTemplateCallArguments.parse(templateCall);
+            
+            for (int argumentIndex = 0; argumentIndex < arguments.size(); argumentIndex++) {
+                KteTemplateCallArguments.Argument argument = arguments.get(argumentIndex);
+                boolean matchesByName = parameterName.equals(argument.name());
+                boolean matchesByPosition = canRemoveByPosition
+                        && argument.positional()
+                        && argumentIndex == parameterIndex;
+                
+                if (matchesByName || matchesByPosition) {
+                    removalRangesByCallingTemplate
+                            .computeIfAbsent(callingTemplate, ignored -> new ArrayList<>())
+                            .add(argumentRemovalRange(callingTemplate, argument.argumentRange()));
+                }
+            }
+        }
+        
+        removalRangesByCallingTemplate.forEach(
+            (callingTemplate, removalRanges) -> removalRanges.stream()
+                .filter(removalRange -> removalRanges.stream().noneMatch(otherRange -> 
+                    !otherRange.equals(removalRange) && otherRange.contains(removalRange)
+                ))
+                .sorted(Comparator.comparingInt(TextRange::getStartOffset).reversed())
+                .forEach(removalRange -> delete(callingTemplate, removalRange))
+        );
+    }
+    
     @NotNull
     public static TextRange argumentRemovalRange(@NotNull PsiFile file, @NotNull TextRange argumentRange) {
         if (!isValidRange(file, argumentRange)) {
@@ -93,7 +181,7 @@ public final class KteNativeTemplateSourceEditUtil {
     }
 
     @Nullable
-    public static ImportReplacement computeOptimizedImportReplacement(@NotNull PsiFile file) {
+    public static ImportReplacement computeOrganizedImportReplacement(@NotNull PsiFile file) {
         if (!isKteFile(file)) {
             return null;
         }
@@ -114,9 +202,13 @@ public final class KteNativeTemplateSourceEditUtil {
 
         return new ImportReplacement(importBlock.range(), optimizedText);
     }
-
-    public static boolean optimizeImports(@NotNull PsiFile file) {
-        ImportReplacement replacement = computeOptimizedImportReplacement(file);
+    
+    /**
+     * Organizes imports by applying the configured import ordering and formatting rules.
+     * Does not remove unused imports.
+     */
+    public static boolean organizeImports(@NotNull PsiFile file) {
+        ImportReplacement replacement = computeOrganizedImportReplacement(file);
         if (replacement == null) {
             return false;
         }
@@ -124,7 +216,23 @@ public final class KteNativeTemplateSourceEditUtil {
         replace(file, replacement.range(), replacement.newText());
         return true;
     }
-
+    
+    
+    /**
+     * Optimizes imports by removing unused imports and organizing the remaining imports.
+     */
+    public static void optimizeImports(@NotNull PsiFile file, @NotNull List<TextRange> ranges) {
+        ranges.stream()
+                .sorted(Comparator.comparing(TextRange::getStartOffset))
+                .toList()
+                .reversed()
+                .forEach(range -> removeImport(file, range));
+        organizeImports(file);
+    }
+    
+    /**
+     * Adds the specified import and organizes the imports afterward.
+     */
     public static boolean addImport(@NotNull PsiFile file, @NotNull String qualifiedName) {
         if (!isKteFile(file) || hasImport(file, qualifiedName)) {
             return false;
@@ -133,7 +241,7 @@ public final class KteNativeTemplateSourceEditUtil {
         ImportBlock importBlock = findLeadingImportBlock(file);
         int offset = importBlock == null ? 0 : importBlock.range().getEndOffset();
         insert(file, offset, "@import " + qualifiedName + "\n");
-        optimizeImports(file);
+        organizeImports(file);
         return true;
     }
 
