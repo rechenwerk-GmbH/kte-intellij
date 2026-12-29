@@ -11,7 +11,7 @@ import org.jetbrains.annotations.NotNull;
 import java.util.List;
 
 
-public final class KteOptimizeImportsIntention extends AbstractKteRemoveImportIntention {
+public final class KteOptimizeImportsIntention extends AbstractKteRemoveUnusedIntention {
     
     private static final String TEXT = "Optimize imports";
     

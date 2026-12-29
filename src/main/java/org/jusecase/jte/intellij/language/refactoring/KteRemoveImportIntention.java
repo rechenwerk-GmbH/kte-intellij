@@ -6,7 +6,7 @@ import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiFile;
 import org.jetbrains.annotations.NotNull;
 
-public final class KteRemoveImportIntention extends AbstractKteRemoveImportIntention {
+public final class KteRemoveImportIntention extends AbstractKteRemoveUnusedIntention {
     
     private static final String TEXT = "Remove unused .kte import";
     

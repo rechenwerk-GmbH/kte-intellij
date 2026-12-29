@@ -32,6 +32,8 @@ import org.jetbrains.kotlin.psi.KtNamedFunction;
 import org.jetbrains.kotlin.psi.KtParameter;
 import org.jetbrains.kotlin.psi.KtProperty;
 import org.jusecase.jte.intellij.language.psi.JtePsiImport;
+import org.jusecase.jte.intellij.language.psi.JtePsiParam;
+import org.jusecase.jte.intellij.language.psi.KtePsiParamName;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -62,6 +64,8 @@ public final class KteKotlinFileAnalysis {
         }
 
         List<SemanticHighlight> highlights = new ArrayList<>();
+        Set<PsiElement> usedTargets = new java.util.HashSet<>();
+        
         KteKotlinAnalysisContextService.analyze(ktFile, session -> {
             for (KaDiagnosticWithPsi<?> diagnostic : session.collectDiagnostics(
                     ktFile, KaDiagnosticCheckerFilter.EXTENDED_AND_COMMON_CHECKERS)) {
@@ -90,6 +94,10 @@ public final class KteKotlinFileAnalysis {
                     }
                     Collection<KaSymbol> symbols = session.resolveToSymbols(ktReference);
                     for (KaSymbol symbol : symbols) {
+                        PsiElement targetPsi = symbol.getPsi();
+                        if (targetPsi != null) {
+                            usedTargets.add(targetPsi);
+                        }
                         TextAttributesKey key = colorFor(symbol.getPsi());
                         if (key != null) {
                             highlights.add(new SemanticHighlight(sourceRange, key));
@@ -102,7 +110,8 @@ public final class KteKotlinFileAnalysis {
                 }
             }
         });
-
+        
+        collectUnusedParameters(templateFile, projection, ktFile,usedTargets, diagnostics);
         collectDeclarationHighlights(projection, ktFile, highlights);
         collectUnusedImports(templateFile, projection, ktFile, diagnostics);
         return new Result(List.copyOf(diagnostics), List.copyOf(new LinkedHashSet<>(highlights)), false);
@@ -221,6 +230,41 @@ public final class KteKotlinFileAnalysis {
             }
             diagnostics.add(new Diagnostic(HighlightSeverity.WARNING,
                     "Unused KTE import", source.getTextRange(), "UNUSED_IMPORT"));
+        }
+    }
+    
+    private void collectUnusedParameters(@NotNull PsiFile templateFile,
+                                         @NotNull KteKotlinProjection projection,
+                                         @NotNull KtFile ktFile,
+                                         @NotNull Set<PsiElement> usedTargets,
+                                         @NotNull Set<Diagnostic> diagnostics) {
+        
+        for (KtNamedFunction function : PsiTreeUtil.findChildrenOfType(ktFile, KtNamedFunction.class)) {
+            if (!"render".equals(function.getName())) {
+                continue;
+            }
+            for (KtParameter parameter : function.getValueParameters()) {
+                PsiElement nameIdentifier = parameter.getNameIdentifier();
+                if (nameIdentifier == null) {
+                    continue;
+                }
+                TextRange range = projection.mapKotlinRangeToTemplate(nameIdentifier.getTextRange());
+                if (range == null || usedTargets.contains(parameter)) {
+                    continue;
+                }
+                var source = PsiTreeUtil.getParentOfType(templateFile.findElementAt(range.getStartOffset()), JtePsiParam.class);
+                if (source == null || diagnostics.stream().anyMatch(
+                        d -> d.severity() == HighlightSeverity.ERROR && d.range().intersects(source.getTextRange())
+                )) {
+                    continue;
+                }
+                diagnostics.add(new Diagnostic(
+                        HighlightSeverity.WARNING,
+                        "Unused @param",
+                        range,
+                        "UNUSED_PARAMETER"
+                ));
+            }
         }
     }
 

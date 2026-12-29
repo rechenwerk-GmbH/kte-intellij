@@ -10,13 +10,13 @@ import com.intellij.psi.PsiFile;
 
 import org.jetbrains.annotations.NotNull;
 
-public abstract class AbstractKteRemoveImportIntention implements IntentionAction {
+abstract class AbstractKteRemoveUnusedIntention implements IntentionAction {
     
     private final String text;
     private final VirtualFile template;
     private final long modificationStamp;
     
-    protected AbstractKteRemoveImportIntention(@NotNull String text, @NotNull PsiFile file) {
+    protected AbstractKteRemoveUnusedIntention(@NotNull String text, @NotNull PsiFile file) {
         this.text = text;
         this.template = file.getViewProvider().getVirtualFile();
         this.modificationStamp = file.getModificationStamp();

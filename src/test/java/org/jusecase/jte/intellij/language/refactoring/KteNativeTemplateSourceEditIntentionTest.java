@@ -238,6 +238,53 @@ public class KteNativeTemplateSourceEditIntentionTest extends KtePluginFixtureSu
         assertEquals("@param title: String\n${title}\n", topLevelFileText());
     }
     
+    public void testUnusedParameterWarningHighlightsParameterName() {
+        myFixture.configureByText("unused.kte", """
+                @param title: String
+                @param unused: String
+                ${title}
+                """);
+        
+        var warning = assertOneElement(myFixture.doHighlighting().stream()
+                .filter(info -> "Unused @param".equals(info.getDescription()))
+                .toList());
+        
+        assertEquals(HighlightSeverity.WARNING, warning.getSeverity());
+        assertSame(CodeInsightColors.NOT_USED_ELEMENT_ATTRIBUTES, warning.forcedTextAttributesKey);
+        assertEquals("unused",
+                topLevelFileText().substring(warning.getStartOffset(), warning.getEndOffset()));
+    }
+    
+    public void testUnusedParameterWarningOffersSourceRemoval() {
+        myFixture.configureByText("unused.kte", """
+                @param title: String
+                @param unu<caret>sed: String
+                ${title}
+                """);
+        
+        myFixture.launchAction(singleIntention("Remove unused @param"));
+        
+        assertEquals("""
+                @param title: String
+                ${title}
+                """, topLevelFileText());
+    }
+    
+    public void testUnusedFunctionalParameterCanBeRemoved() {
+        myFixture.configureByText("functional-params.kte", """
+                @param usedAction: (String) -> String
+                @param unused<caret>Action: (Int, String) -> Unit
+                ${usedAction("ok")}
+                """);
+        
+        myFixture.launchAction(singleIntention("Remove unused @param"));
+        
+        assertEquals("""
+                @param usedAction: (String) -> String
+                ${usedAction("ok")}
+                """, topLevelFileText());
+    }
+    
     private TextRange rangeOf(String searchedText) {
         int startOffset = myFixture.getFile().getText().indexOf(searchedText);
         return TextRange.from(startOffset, searchedText.length());
