@@ -315,6 +315,107 @@ public class KteNativeTemplateSourceEditIntentionTest extends KtePluginFixtureSu
         assertEquals(callerAfter, callerTemplate.getText());
     }
     
+    
+    public void testRemovesFirstPositionalArgumentInSeveralTemplates() {
+        assertUnusedParameterRemoval("""
+            @param unused: String
+            @param title: String
+            ${title}
+            """,
+                caller("first.kte", "\"x\", \"A\"", "\"A\""),
+                caller("pages/second.kte", "\"y\", \"B\"", "\"B\""));
+    }
+    
+    public void testRemovesMiddlePositionalArgument() {
+        assertUnusedParameterRemoval("""
+            @param title: String
+            @param unused: String
+            @param footer: String
+            ${title} ${footer}
+            """,
+                caller("first.kte", "\"A\", \"x\", \"B\"", "\"A\", \"B\""),
+                caller("pages/second.kte", "title = \"A\", unused = \"x\", footer = \"B\"",
+                        "title = \"A\", footer = \"B\""));
+    }
+    
+    public void testRemovesLastArgumentAndKeepsOmittedDefault() {
+        assertUnusedParameterRemoval("""
+            @param title: String
+            @param unused: String = "default"
+            ${title}
+            """,
+                caller("explicit.kte", "\"A\", \"x\"", "\"A\""),
+                caller("omitted.kte", "\"B\"", "\"B\""),
+                caller("mixed.kte", "\"C\", unused = \"y\"", "\"C\""));
+    }
+    
+    public void testRemovesUnusedFunctionParameter() {
+        assertUnusedParameterRemoval("""
+            @param title: String
+            @param unused: (String, String) -> String
+            @param footer: String
+            ${title} ${footer}
+            """,
+                caller("positional.kte", "\"A\", { first, second -> first }, \"B\"", "\"A\", \"B\""),
+                caller("named.kte", "title = \"A\", unused = { first, second -> second }, footer = \"B\"",
+                        "title = \"A\", footer = \"B\""));
+    }
+    
+    public void testKeepsUsedFunctionArgumentIntact() {
+        assertUnusedParameterRemoval("""
+            @param format: (String, String) -> String
+            @param unused: String
+            ${format("a", "b")}
+            """,
+                caller("first.kte", "{ first, second -> first }, \"x\"", "{ first, second -> first }"));
+    }
+    
+    public void testRemovesArgumentFromTwoCallsInSameTemplate() {
+        assertUnusedParameterRemoval("""
+            @param unused: String
+            @param title: String
+            ${title}
+            """,
+                new CallingTemplate("twice.kte",
+                        "@template.components.card(\"x\", \"A\")\n@template.components.card(\"y\", \"B\")\n",
+                        "@template.components.card(\"A\")\n@template.components.card(\"B\")\n"));
+    }
+    
+    public void testRemovesArgumentContainingNestedCall() {
+        assertUnusedParameterRemoval("""
+            @param unused: Any
+            @param title: String
+            ${title}
+            """,
+                caller("nested.kte", "@`@template.components.card(@`x`, \"B\")`, \"A\"", "\"A\""));
+    }
+    
+    private void assertUnusedParameterRemoval(String declaringSource, CallingTemplate... callingTemplates) {
+        addTemplateRoot();
+        PsiFile declaringTemplate = myFixture.addFileToProject("components/card.kte", declaringSource);
+        List<PsiFile> callingFiles = java.util.Arrays.stream(callingTemplates)
+                .map(callingTemplate -> myFixture.addFileToProject(callingTemplate.path(), callingTemplate.sourceBefore()))
+                .toList();
+        myFixture.configureFromExistingVirtualFile(declaringTemplate.getVirtualFile());
+        myFixture.getEditor().getCaretModel().moveToOffset(declaringSource.indexOf("unused"));
+        
+        myFixture.launchAction(singleIntention("Remove unused @param"));
+        
+        for (int index = 0; index < callingTemplates.length; index++) {
+            assertEquals(callingTemplates[index].path(),
+                    callingTemplates[index].sourceAfter(), callingFiles.get(index).getText());
+        }
+    }
+    
+    private record CallingTemplate(String path, String sourceBefore, String sourceAfter) {
+    }
+    
+    private CallingTemplate caller(String path, String argumentsBefore, String argumentsAfter) {
+        return new CallingTemplate(path,
+                "@template.components.card(" + argumentsBefore + ")\n",
+                "@template.components.card(" + argumentsAfter + ")\n");
+    }
+    
     private TextRange rangeOf(String searchedText) {
         int startOffset = myFixture.getFile().getText().indexOf(searchedText);
         return TextRange.from(startOffset, searchedText.length());

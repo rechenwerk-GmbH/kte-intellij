@@ -15,6 +15,7 @@ import org.jetbrains.annotations.Nullable;
 import org.jusecase.jte.intellij.language.KteLanguage;
 import org.jusecase.jte.intellij.language.psi.*;
 import org.jusecase.jte.intellij.language.template.KteTemplateCallArguments;
+import org.jusecase.jte.intellij.language.template.KteTemplateSignatureService;
 
 import java.util.*;
 
@@ -104,27 +105,54 @@ public final class KteNativeTemplateSourceEditUtil {
     }
     
     private static void removeArgumentsFromCallingTemplates(@NotNull JtePsiParam parameter) {
-        Map<PsiFile, List<TextRange>> removalRangesByCallingTemplate = new LinkedHashMap<>();
+        PsiFile declaringTemplate = parameter.getContainingFile();
+        List<KteTemplateSignatureService.Parameter> signature = KteTemplateSignatureService.resolve(declaringTemplate).parameters();
         
-        for (PsiReference argumentReference : ReferencesSearch.search(parameter).findAll()) {
+        int parameterIndex = 0;
+        while (parameterIndex < signature.size() && signature.get(parameterIndex).sourceElement() != parameter) {
+            parameterIndex++;
+        }
+        if (parameterIndex == signature.size()) {
+            return;
+        }
+        String parameterName = signature.get(parameterIndex).name();
+        boolean canRemoveByPosition = signature.subList(0, parameterIndex + 1).stream()
+                .noneMatch(KteTemplateSignatureService.Parameter::vararg);
+        
+        Set<JtePsiTemplate> templateCalls = new LinkedHashSet<>();
+        for (PsiReference templateReference : ReferencesSearch.search(declaringTemplate).findAll()) {
+            JtePsiTemplate templateCall = PsiTreeUtil.getParentOfType(templateReference.getElement(), JtePsiTemplate.class);
             
-            PsiElement argumentNameElement = argumentReference.getElement();
-            JtePsiTemplate templateCall = PsiTreeUtil.getParentOfType(argumentNameElement, JtePsiTemplate.class);
-            if (templateCall == null) {
-                continue;
+            if (templateCall != null) {
+                templateCalls.add(templateCall);
             }
-            PsiFile callingTemplate = argumentNameElement.getContainingFile();
+        }
+        
+        Map<PsiFile, List<TextRange>> removalRangesByCallingTemplate = new LinkedHashMap<>();
+        for (JtePsiTemplate templateCall : templateCalls) {
+            PsiFile callingTemplate = templateCall.getContainingFile();
+            List<KteTemplateCallArguments.Argument> arguments = KteTemplateCallArguments.parse(templateCall);
             
-            for (KteTemplateCallArguments.Argument argument : KteTemplateCallArguments.parse(templateCall)) {
-                if (argument.nameElement() == argumentNameElement) {
+            for (int argumentIndex = 0; argumentIndex < arguments.size(); argumentIndex++) {
+                KteTemplateCallArguments.Argument argument = arguments.get(argumentIndex);
+                boolean matchesByName = parameterName.equals(argument.name());
+                boolean matchesByPosition = canRemoveByPosition
+                        && argument.positional()
+                        && argumentIndex == parameterIndex;
+                
+                if (matchesByName || matchesByPosition) {
                     removalRangesByCallingTemplate
                             .computeIfAbsent(callingTemplate, ignored -> new ArrayList<>())
                             .add(argumentRemovalRange(callingTemplate, argument.argumentRange()));
                 }
             }
         }
-        removalRangesByCallingTemplate.forEach((callingTemplate, removalRanges) -> 
-            removalRanges.stream()
+        
+        removalRangesByCallingTemplate.forEach(
+            (callingTemplate, removalRanges) -> removalRanges.stream()
+                .filter(removalRange -> removalRanges.stream().noneMatch(otherRange -> 
+                    !otherRange.equals(removalRange) && otherRange.contains(removalRange)
+                ))
                 .sorted(Comparator.comparingInt(TextRange::getStartOffset).reversed())
                 .forEach(removalRange -> delete(callingTemplate, removalRange))
         );
