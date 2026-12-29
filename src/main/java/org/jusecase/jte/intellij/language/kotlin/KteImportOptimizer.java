@@ -42,7 +42,7 @@ public class KteImportOptimizer implements ImportOptimizer {
                 .toList();
         
         if (unusedImportRanges.isEmpty()) {
-            return EmptyRunnable.INSTANCE;
+            return () -> KteNativeTemplateSourceEditUtil.organizeImports(file);
         }
         
         return () -> KteNativeTemplateSourceEditUtil.optimizeImports(file, unusedImportRanges);

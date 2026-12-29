@@ -30,4 +30,29 @@ public class KteImportOptimizerTest extends KtePluginFixtureSupport {
         );
     }
     
+    public void testOptimizeImportsSortsImportsWhenAllAreUsed() {
+        myFixture.addFileToProject("src/com/example/Alpha.kt", "package com.example\nclass Alpha");
+        myFixture.addFileToProject("src/com/example/Beta.kt", "package com.example\nclass Beta");
+        
+        myFixture.configureByText("imports.kte", """
+        @import com.example.Beta
+        @import com.example.Alpha
+        @param alpha: Alpha
+        @param beta: Beta
+        ${alpha} ${beta}
+        """);
+        
+        new OptimizeImportsProcessor(getProject(), myFixture.getFile()).run();
+        
+        assertEquals("""
+        @import com.example.Alpha
+        @import com.example.Beta
+        @param alpha: Alpha
+        @param beta: Beta
+        ${alpha} ${beta}
+        """,
+                myFixture.getFile().getText()
+        );
+    }
+    
 }
