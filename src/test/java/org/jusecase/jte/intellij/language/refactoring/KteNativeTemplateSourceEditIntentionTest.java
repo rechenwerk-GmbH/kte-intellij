@@ -7,6 +7,8 @@ import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.colors.CodeInsightColors;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiDocumentManager;
+import com.intellij.psi.PsiFile;
+
 import org.jusecase.jte.intellij.language.KtePluginFixtureSupport;
 
 import java.util.List;
@@ -283,6 +285,34 @@ public class KteNativeTemplateSourceEditIntentionTest extends KtePluginFixtureSu
                 @param usedAction: (String) -> String
                 ${usedAction("ok")}
                 """, topLevelFileText());
+    }
+    
+    public void testRemovingFirstArgumentInCaller() {
+        assertCallerAfterRemovingUnusedParameter(
+                "@template.components.card(unused = \"value\", title = \"Title\")\n",
+                "@template.components.card(title = \"Title\")\n");
+    }
+    
+    public void testRemovingLastArgumentInCaller() {
+        assertCallerAfterRemovingUnusedParameter(
+                "@template.components.card(title = \"My-Title\", unused = \"value\")\n",
+                "@template.components.card(title = \"My-Title\")\n");
+    }
+    
+    private void assertCallerAfterRemovingUnusedParameter(String callerBefore, String callerAfter) {
+        addTemplateRoot();
+        PsiFile childTemplate = myFixture.addFileToProject("components/card.kte", """
+            @param title: String
+            @param unused: String
+            ${title}
+            """);
+        PsiFile callerTemplate = myFixture.addFileToProject("caller.kte", callerBefore);
+        myFixture.configureFromExistingVirtualFile(childTemplate.getVirtualFile());
+        myFixture.getEditor().getCaretModel().moveToOffset(childTemplate.getText().indexOf("unused"));
+        
+        myFixture.launchAction(singleIntention("Remove unused @param"));
+        
+        assertEquals(callerAfter, callerTemplate.getText());
     }
     
     private TextRange rangeOf(String searchedText) {

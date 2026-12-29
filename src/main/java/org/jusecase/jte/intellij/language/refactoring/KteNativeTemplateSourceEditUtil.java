@@ -5,20 +5,18 @@ import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiReference;
+import com.intellij.psi.search.searches.ReferencesSearch;
 import com.intellij.psi.util.PsiTreeUtil;
+import com.intellij.util.Query;
+
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jusecase.jte.intellij.language.KteLanguage;
-import org.jusecase.jte.intellij.language.psi.JtePsiImport;
-import org.jusecase.jte.intellij.language.psi.JtePsiJavaInjection;
-import org.jusecase.jte.intellij.language.psi.JtePsiParam;
-import org.jusecase.jte.intellij.language.psi.KtePsiFile;
+import org.jusecase.jte.intellij.language.psi.*;
+import org.jusecase.jte.intellij.language.template.KteTemplateCallArguments;
 
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
+import java.util.*;
 
 public final class KteNativeTemplateSourceEditUtil {
     private KteNativeTemplateSourceEditUtil() {
@@ -92,6 +90,8 @@ public final class KteNativeTemplateSourceEditUtil {
             return;
         }
         
+        removeArgumentsFromCallingTemplates(parameter);
+        
         TextRange parameterRange = parameter.getTextRange();
         TextRange line = lineRange(document, parameterRange);
         CharSequence text = document.getCharsSequence();
@@ -102,7 +102,34 @@ public final class KteNativeTemplateSourceEditUtil {
         
         delete(file, standalone ? line : parameterRange);
     }
-
+    
+    private static void removeArgumentsFromCallingTemplates(@NotNull JtePsiParam parameter) {
+        Map<PsiFile, List<TextRange>> removalRangesByCallingTemplate = new LinkedHashMap<>();
+        
+        for (PsiReference argumentReference : ReferencesSearch.search(parameter).findAll()) {
+            
+            PsiElement argumentNameElement = argumentReference.getElement();
+            JtePsiTemplate templateCall = PsiTreeUtil.getParentOfType(argumentNameElement, JtePsiTemplate.class);
+            if (templateCall == null) {
+                continue;
+            }
+            PsiFile callingTemplate = argumentNameElement.getContainingFile();
+            
+            for (KteTemplateCallArguments.Argument argument : KteTemplateCallArguments.parse(templateCall)) {
+                if (argument.nameElement() == argumentNameElement) {
+                    removalRangesByCallingTemplate
+                            .computeIfAbsent(callingTemplate, ignored -> new ArrayList<>())
+                            .add(argumentRemovalRange(callingTemplate, argument.argumentRange()));
+                }
+            }
+        }
+        removalRangesByCallingTemplate.forEach((callingTemplate, removalRanges) -> 
+            removalRanges.stream()
+                .sorted(Comparator.comparingInt(TextRange::getStartOffset).reversed())
+                .forEach(removalRange -> delete(callingTemplate, removalRange))
+        );
+    }
+    
     @NotNull
     public static TextRange argumentRemovalRange(@NotNull PsiFile file, @NotNull TextRange argumentRange) {
         if (!isValidRange(file, argumentRange)) {
