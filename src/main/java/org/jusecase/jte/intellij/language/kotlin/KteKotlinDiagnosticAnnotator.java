@@ -12,6 +12,9 @@ import org.jetbrains.annotations.NotNull;
 import org.jusecase.jte.intellij.language.psi.KtePsiFile;
 import org.jusecase.jte.intellij.language.refactoring.KteAddImportIntention;
 import org.jusecase.jte.intellij.language.refactoring.KteRemoveImportIntention;
+import org.jusecase.jte.intellij.language.refactoring.KteOptimizeImportsIntention;
+
+import java.util.List;
 
 public final class KteKotlinDiagnosticAnnotator implements Annotator {
     private final KteKotlinFileAnalysis analysis = new KteKotlinFileAnalysis();
@@ -35,11 +38,19 @@ public final class KteKotlinDiagnosticAnnotator implements Annotator {
             }
             return;
         }
+        
+        List<TextRange> unusedImportRanges = result.diagnostics()
+                .stream()
+                .filter(diagnostic -> "UNUSED_IMPORT".equals(diagnostic.factoryName()))
+                .map(KteKotlinFileAnalysis.Diagnostic::range)
+                .toList();
+        
         for (KteKotlinFileAnalysis.Diagnostic diagnostic : result.diagnostics()) {
             AnnotationBuilder builder = holder.newAnnotation(diagnostic.severity(), diagnostic.message())
                     .range(diagnostic.range());
             if ("UNUSED_IMPORT".equals(diagnostic.factoryName())) {
                 builder = builder.textAttributes(CodeInsightColors.NOT_USED_ELEMENT_ATTRIBUTES)
+                        .withFix(new KteOptimizeImportsIntention(templateFile, unusedImportRanges))
                         .withFix(new KteRemoveImportIntention(templateFile, diagnostic.range()));
             } else if ("UNRESOLVED_REFERENCE".equals(diagnostic.factoryName())) {
                 var fix = KteAddImportIntention.forParameterType(templateFile, diagnostic.range());

@@ -55,7 +55,10 @@ public final class KteNativeTemplateSourceEditUtil {
     public static void insert(@NotNull PsiFile file, int offset, @NotNull String text) {
         replace(file, TextRange.create(offset, offset), text);
     }
-
+    
+    /**
+     * Removes the import at the specified range.
+     */
     static void removeImport(@NotNull PsiFile file, @NotNull TextRange range) {
         Document document = document(file);
         if (document == null || !isValidRange(file, range)) {
@@ -93,7 +96,7 @@ public final class KteNativeTemplateSourceEditUtil {
     }
 
     @Nullable
-    public static ImportReplacement computeOptimizedImportReplacement(@NotNull PsiFile file) {
+    public static ImportReplacement computeOrganizedImportReplacement(@NotNull PsiFile file) {
         if (!isKteFile(file)) {
             return null;
         }
@@ -114,9 +117,13 @@ public final class KteNativeTemplateSourceEditUtil {
 
         return new ImportReplacement(importBlock.range(), optimizedText);
     }
-
-    public static boolean optimizeImports(@NotNull PsiFile file) {
-        ImportReplacement replacement = computeOptimizedImportReplacement(file);
+    
+    /**
+     * Organizes imports by applying the configured import ordering and formatting rules.
+     * Does not remove unused imports.
+     */
+    public static boolean organizeImports(@NotNull PsiFile file) {
+        ImportReplacement replacement = computeOrganizedImportReplacement(file);
         if (replacement == null) {
             return false;
         }
@@ -124,7 +131,23 @@ public final class KteNativeTemplateSourceEditUtil {
         replace(file, replacement.range(), replacement.newText());
         return true;
     }
-
+    
+    
+    /**
+     * Optimizes imports by removing unused imports and organizing the remaining imports.
+     */
+    public static void optimizeImports(@NotNull PsiFile file, @NotNull List<TextRange> ranges) {
+        ranges.stream()
+                .sorted(Comparator.comparing(TextRange::getStartOffset))
+                .toList()
+                .reversed()
+                .forEach(range -> removeImport(file, range));
+        organizeImports(file);
+    }
+    
+    /**
+     * Adds the specified import and organizes the imports afterward.
+     */
     public static boolean addImport(@NotNull PsiFile file, @NotNull String qualifiedName) {
         if (!isKteFile(file) || hasImport(file, qualifiedName)) {
             return false;
@@ -133,7 +156,7 @@ public final class KteNativeTemplateSourceEditUtil {
         ImportBlock importBlock = findLeadingImportBlock(file);
         int offset = importBlock == null ? 0 : importBlock.range().getEndOffset();
         insert(file, offset, "@import " + qualifiedName + "\n");
-        optimizeImports(file);
+        organizeImports(file);
         return true;
     }
 

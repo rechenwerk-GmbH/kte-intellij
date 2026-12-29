@@ -1,38 +1,31 @@
 package org.jusecase.jte.intellij.language.refactoring;
 
-import com.intellij.codeInsight.intention.IntentionAction;
+
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiFile;
+
 import org.jetbrains.annotations.NotNull;
 
-public final class KteOptimizeImportsIntention implements IntentionAction {
-    private static final String TEXT = "Optimize .kte imports";
+import java.util.List;
 
-    @Override
-    public @NotNull String getText() {
-        return TEXT;
+
+public final class KteOptimizeImportsIntention extends AbstractKteRemoveImportIntention {
+    
+    private static final String TEXT = "Optimize imports";
+    
+    private final List<TextRange> importRanges;
+    
+    public KteOptimizeImportsIntention(@NotNull PsiFile file, @NotNull List<TextRange> importRanges) {
+        super(TEXT, file);
+        this.importRanges = List.copyOf(importRanges);
     }
-
-    @Override
-    public @NotNull String getFamilyName() {
-        return TEXT;
-    }
-
-    @Override
-    public boolean isAvailable(@NotNull Project project, Editor editor, PsiFile file) {
-        return file != null && KteNativeTemplateSourceEditUtil.computeOptimizedImportReplacement(file) != null;
-    }
-
+    
     @Override
     public void invoke(@NotNull Project project, Editor editor, PsiFile file) {
-        if (file != null) {
-            KteNativeTemplateSourceEditUtil.optimizeImports(file);
+        if (isAvailable(project, editor, file)) {
+            KteNativeTemplateSourceEditUtil.optimizeImports(file, importRanges);
         }
-    }
-
-    @Override
-    public boolean startInWriteAction() {
-        return true;
     }
 }
